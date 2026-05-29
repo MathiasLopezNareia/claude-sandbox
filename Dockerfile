@@ -1,0 +1,41 @@
+FROM node:24-slim
+
+RUN apt-get update && apt-get install -y \
+    git \
+    bash \
+    ripgrep \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g @anthropic-ai/claude-code
+
+# GitHub CLI from the official repo (used by Claude to clone/push repos)
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends gh \
+    && rm -rf /var/lib/apt/lists/*
+
+# Git identity used by every commit made inside the container.
+# Values come from build args (see docker-compose.yml → build.args).
+ARG GIT_USER_EMAIL="claude@sandbox.local"
+ARG GIT_USER_NAME="Claude Sandbox"
+RUN git config --system user.email "${GIT_USER_EMAIL}" && \
+    git config --system user.name "${GIT_USER_NAME}" && \
+    git config --system init.defaultBranch main
+
+# Non-root user. Claude Code refuses --dangerously-skip-permissions while
+# running as root, so the container defaults to this user. uid is auto-assigned
+# (the base image already uses 1000 for its built-in `node` user).
+RUN useradd -m -s /bin/bash claude \
+    && mkdir -p /workspace \
+    && chown claude:claude /workspace
+
+USER claude
+WORKDIR /workspace
+
+CMD ["bash"]

@@ -1,0 +1,6 @@
+# Local secrets — never commit
+.env
+
+# Misc
+.DS_Store
+*.log

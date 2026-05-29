@@ -1,0 +1,34 @@
+name: claude-sandbox
+
+services:
+  claude:
+    build:
+      context: .
+      args:
+        # Git identity baked into /etc/gitconfig at build time.
+        # Override via .env (GIT_USER_EMAIL, GIT_USER_NAME) and rebuild.
+        GIT_USER_EMAIL: ${GIT_USER_EMAIL:-claude@sandbox.local}
+        GIT_USER_NAME: ${GIT_USER_NAME:-Claude Sandbox}
+    image: claude-sandbox
+    volumes:
+      - home:/home/claude
+      - workspace:/workspace
+    working_dir: /workspace
+    environment:
+      # Passthrough from host shell. If unset on host, claude-code uses
+      # subscription auth (OAuth token in /home/claude/.claude.json).
+      - ANTHROPIC_API_KEY
+    security_opt:
+      - no-new-privileges:true
+    # Resource caps: enough for typical builds, but a runaway process
+    # (fork bomb, memory leak, etc.) can't take down the host.
+    cpus: 6.0
+    mem_limit: 5g
+    memswap_limit: 5g
+    pids_limit: 1024
+    stdin_open: true
+    tty: true
+
+volumes:
+  home:
+  workspace:
