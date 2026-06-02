@@ -6,6 +6,15 @@ RUN apt-get update && apt-get install -y \
     ripgrep \
     curl \
     ca-certificates \
+    # Egress firewall toolchain (see init-firewall.sh):
+    #   iptables/ipset = packet filtering; dnsutils = dig; jq = parse GitHub meta;
+    #   aggregate = collapse CIDR ranges; iproute2 = `ip route`.
+    iptables \
+    ipset \
+    dnsutils \
+    jq \
+    aggregate \
+    iproute2 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g @anthropic-ai/claude-code
@@ -35,6 +44,15 @@ RUN useradd -m -s /bin/bash claude \
     && mkdir -p /workspace \
     && chown claude:claude /workspace
 
+# Firewall scripts. These are only ever run by the separate `firewall` service
+# (as root, with NET_ADMIN); the `claude` service never executes them and holds
+# no capability to change iptables. See docker-compose.yml.
+COPY init-firewall.sh /usr/local/bin/init-firewall.sh
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/entrypoint.sh
+
+# Image default user is `claude`, so `docker compose exec claude bash` always
+# lands as the unprivileged user — there is no root login path into the sandbox.
 USER claude
 WORKDIR /workspace
 

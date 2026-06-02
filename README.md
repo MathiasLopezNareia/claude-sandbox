@@ -20,9 +20,11 @@ If both are available, claude-code prefers the API key. Unset the env var on the
 
 ```
 .
-├── Dockerfile          # node:24-slim + git + ripgrep + claude-code CLI
-├── docker-compose.yml  # service, two named volumes, security_opt hardening
-├── .env.example        # template for ANTHROPIC_API_KEY (copy to .env)
+├── Dockerfile          # node:24-slim + git + ripgrep + firewall tools + claude-code CLI
+├── docker-compose.yml  # firewall sidecar + claude service, two named volumes, hardening
+├── entrypoint.sh       # firewall sidecar: applies the allowlist, then holds the netns
+├── init-firewall.sh    # iptables/ipset egress allowlist (adapted from Anthropic's devcontainer)
+├── .env.example        # template for ANTHROPIC_API_KEY + firewall options (copy to .env)
 ├── .gitignore          # ignores .env
 ├── .dockerignore       # trims the build context sent to the Docker daemon
 └── README.md
@@ -170,9 +172,65 @@ The container does **not** see:
 
 Additional hardening applied:
 
+- `cap_drop: ALL` on both containers — the `claude` container runs with **zero**
+  capabilities; the firewall sidecar adds back only `NET_ADMIN`/`NET_RAW`
 - `security_opt: no-new-privileges:true` — blocks privilege escalation via setuid binaries
+- Resource caps (`cpus`, `mem_limit`, `pids_limit`) — a runaway process can't take down the host
+- **Egress firewall** — see below
 
-The only way data crosses the sandbox boundary is through the network: `git push`, `curl`, etc. If you never run files Claude wrote on your host, your host is unreachable.
+### Egress firewall (the important part for autonomous use)
+
+The host filesystem isolation above protects your *files*. But the most valuable
+secrets live **inside** the sandbox: your `ANTHROPIC_API_KEY`, the Claude OAuth
+token in `/home/claude`, and any `gh`/git credential. Without network controls, a
+prompt-injected or misled Claude — especially one run with
+`--dangerously-skip-permissions` in a loop — could exfiltrate those with a single
+`curl`, or abuse a broadly-scoped GitHub token across all your repos.
+
+So this sandbox ships an **egress allowlist firewall** (`init-firewall.sh`,
+adapted from [Anthropic's official devcontainer](https://github.com/anthropics/claude-code/blob/main/.devcontainer/init-firewall.sh)),
+applied by a **separate privileged sidecar** rather than from inside the workspace:
+
+- The **`firewall`** container runs as root with only `NET_ADMIN`/`NET_RAW`, applies
+  the allowlist to its network namespace, then holds that namespace open.
+- The **`claude`** container joins that namespace (`network_mode: service:firewall`),
+  runs as the unprivileged `claude` user with **no capabilities and no sudo**, and
+  only starts once the firewall's healthcheck is green (no startup race).
+
+Default policy is **DROP**; only these are allowed outbound:
+
+- DNS, SSH, localhost, and the local Docker network
+- GitHub's published IP ranges (for `git clone`/`push` over HTTPS)
+- Anthropic APIs and auth (`api.anthropic.com`, `console.anthropic.com`, `claude.ai`), npm, and telemetry
+- Anything you add via `ADDITIONAL_ALLOWED_DOMAINS` (e.g. `gitlab.com pypi.org`)
+
+Because the rules live in a namespace owned by a container Claude can't enter, and
+the `claude` user has no `CAP_NET_ADMIN`, **Claude cannot flush or modify the
+firewall** — even in bypass mode. Verified: from inside the `claude` container,
+`iptables -F` returns *"Permission denied (you must be root)"*, reaching
+`example.com` or a raw IP is blocked, and `api.github.com` / `api.anthropic.com`
+still work.
+
+Note that `docker compose up` now starts **two** containers (`firewall` and
+`claude`); `docker compose exec claude bash` still drops you into the workspace as
+the `claude` user exactly as before.
+
+`FIREWALL_MODE` controls failure behaviour (set in `.env`):
+
+- `enforce` (default) — **fail closed**: if the firewall can't be applied (e.g. you
+  forgot the capabilities), the container refuses to start.
+- `warn` — start without a firewall but log loudly (unsafe).
+- `off` — skip the firewall (unsafe; debugging only).
+
+> **Caveat (from Anthropic's own docs):** an egress allowlist greatly reduces, but
+> does not eliminate, exfiltration risk — data can still leave through any allowed
+> destination (e.g. pushing to a GitHub repo you control). Treat anything inside the
+> sandbox as reachable by a sufficiently determined malicious project, scope your
+> tokens to a single repo, and only point Claude at repositories you trust.
+
+The host filesystem boundary itself is only crossed by what you allow over the
+network. If you never run files Claude wrote on your host, your host's *files* stay
+unreachable.
 
 ## Customization
 

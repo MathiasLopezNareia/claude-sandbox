@@ -1,7 +1,10 @@
 name: claude-sandbox
 
 services:
-  claude:
+  # Privileged sidecar: applies the egress allowlist (init-firewall.sh) to its
+  # network namespace, then holds that namespace open. It is the ONLY container
+  # with the capabilities to touch iptables.
+  firewall:
     build:
       context: .
       args:
@@ -10,6 +13,41 @@ services:
         GIT_USER_EMAIL: ${GIT_USER_EMAIL:-claude@sandbox.local}
         GIT_USER_NAME: ${GIT_USER_NAME:-Claude Sandbox}
     image: claude-sandbox
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    user: root
+    environment:
+      # Egress firewall: enforce (default, fail closed) | warn | off.
+      - FIREWALL_MODE=${FIREWALL_MODE:-enforce}
+      # Extra outbound domains to allow, space-separated (e.g. gitlab.com pypi.org).
+      - ADDITIONAL_ALLOWED_DOMAINS=${ADDITIONAL_ALLOWED_DOMAINS:-}
+    # Drop every capability, then add back only what iptables/ipset need.
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
+    # `claude` waits for this to go healthy, which only happens after the
+    # firewall is fully applied — closes the startup race window.
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/firewall-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 1s
+    restart: unless-stopped
+
+  # The actual workspace. Joins the firewall's network namespace, runs as the
+  # unprivileged `claude` user with NO capabilities, so nothing it does (even
+  # with --dangerously-skip-permissions) can flush or weaken the firewall.
+  claude:
+    image: claude-sandbox
+    depends_on:
+      firewall:
+        condition: service_healthy
+    # All of claude's traffic goes through the firewall sidecar's namespace.
+    network_mode: "service:firewall"
     volumes:
       - home:/home/claude
       - workspace:/workspace
@@ -18,6 +56,8 @@ services:
       # Passthrough from host shell. If unset on host, claude-code uses
       # subscription auth (OAuth token in /home/claude/.claude.json).
       - ANTHROPIC_API_KEY
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     # Resource caps: enough for typical builds, but a runaway process
