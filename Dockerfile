@@ -17,7 +17,16 @@ RUN apt-get update && apt-get install -y \
     iproute2 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g @anthropic-ai/claude-code
+# Claude Code version. Defaults to the latest published release at build time.
+# To update (or pin) the in-sandbox CLI, rebuild with a specific version:
+#   CLAUDE_VERSION=2.1.161 docker compose build
+# Changing this arg invalidates only this layer, so the rebuild is fast.
+# Auto-update inside the container is intentionally left to fail (the `claude`
+# user can't write to the root-owned global npm dir) so the CLI still surfaces a
+# "new version available" notice — whoever uses the sandbox then decides whether
+# to rebuild. See "Updating Claude Code" in the README.
+ARG CLAUDE_VERSION=latest
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION}
 
 # GitHub CLI from the official repo (used by Claude to clone/push repos)
 RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \

@@ -12,6 +12,9 @@ services:
         # Override via .env (GIT_USER_EMAIL, GIT_USER_NAME) and rebuild.
         GIT_USER_EMAIL: ${GIT_USER_EMAIL:-claude@sandbox.local}
         GIT_USER_NAME: ${GIT_USER_NAME:-Claude Sandbox}
+        # Claude Code version to install. Defaults to latest at build time.
+        # Set to a specific version (e.g. 2.1.161) to update or pin, then rebuild.
+        CLAUDE_VERSION: ${CLAUDE_VERSION:-latest}
     image: claude-sandbox
     entrypoint: ["/usr/local/bin/entrypoint.sh"]
     user: root

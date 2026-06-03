@@ -156,6 +156,38 @@ docker compose down -v
 
 The `-v` flag removes the named volumes too. The next `up` will recreate them empty, and you will have to re-authenticate Claude and `gh`.
 
+## Updating Claude Code
+
+The CLI version is **baked into the image at build time** and updated by
+rebuilding — not by the in-container auto-updater. Auto-update is intentionally
+left disabled-by-failure: Claude runs as an unprivileged user that can't write to
+the root-owned global npm directory, and the egress firewall blocks the native
+installer's download hosts. This is by design — runtime egress stays minimal and
+the version is reproducible.
+
+You'll still see Claude's **"new version available"** notice when a release comes
+out (the update *check* works; only the *install* fails). That notice is the
+signal: whoever is using the sandbox decides whether to update, then rebuilds.
+
+To update to the latest release:
+
+```bash
+docker compose build --build-arg CLAUDE_VERSION=latest --no-cache
+docker compose up -d
+```
+
+To update to (or pin) a specific version — faster, since it invalidates only the
+npm layer instead of the whole image:
+
+```bash
+CLAUDE_VERSION=2.1.161 docker compose build
+docker compose up -d
+```
+
+`CLAUDE_VERSION` can also be set in `.env` to make a pin persistent across
+rebuilds. The volumes survive the rebuild, so your login, `gh` token, and
+`/workspace` are untouched.
+
 ## What's isolated, what's shared
 
 The container sees:
